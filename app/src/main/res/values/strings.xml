@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Shorts без рук</string>
+    <string name="instructions">Включите управление в специальных возможностях, затем нажмите «Начать». Откройте YouTube Shorts и около секунды смотрите прямо. Чтобы перейти к следующему ролику, коротко поднимите подбородок. Между жестами возвращайтесь в обычное положение.</string>
+    <string name="privacy">Для распознавания жеста используется фронтальная камера. Кадры обрабатываются на телефоне. Сеанс можно остановить из уведомления или здесь.</string>
+    <string name="accessibility_settings">Специальные возможности</string>
+    <string name="accessibility_description">Распознаёт экран ленты YouTube Shorts и выполняет свайп к следующему ролику во время запущенного вами сеанса.</string>
+    <string name="accessibility_required">Включите «Shorts без рук» в специальных возможностях.</string>
+    <string name="start">Начать</string>
+    <string name="stop">Остановить</string>
+    <string name="notification_channel">Сеанс управления Shorts</string>
+    <string name="notification_waiting">Откройте ленту YouTube Shorts.</string>
+    <string name="notification_calibrating">Смотрите прямо около секунды.</string>
+    <string name="notification_ready">Поднимите подбородок для перехода к следующему ролику.</string>
+    <string name="camera_error">Фронтальная камера недоступна. Начните сеанс снова.</string>
+    <string name="camera_required">Разрешите доступ к камере в настройках приложения.</string>
+    <string name="notifications_required">Разрешите уведомления приложения для остановки сеанса.</string>
+</resources>

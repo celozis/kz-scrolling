@@ -5,41 +5,65 @@ final class ControlSession {
     private static final long MAX_SAMPLE_GAP_MS = 350;
     private static final float CALIBRATION_RANGE = 6f;
     private static final float NEUTRAL_RANGE = 6f;
-    private static final float CHIN_RAISE = 17f;
+    private static final float GESTURE_THRESHOLD = 17f;
+
+    enum Screen { FEED, COMMENTS, OTHER }
+    enum Action { NEXT_SHORT, TOGGLE_LIKE, OPEN_COMMENTS, CLOSE_COMMENTS }
+
+    // Both angles follow the user: positive pitch raises the chin, positive yaw turns right.
+    record Pose(float pitch, float yaw) {
+        boolean isValid() {
+            return Float.isFinite(pitch) && Float.isFinite(yaw);
+        }
+    }
 
     private long calibrationStart = -1;
     private long previousObservation = -1;
     private float minimumPitch;
     private float maximumPitch;
-    private Float neutralPitch;
+    private float minimumYaw;
+    private float maximumYaw;
+    private Pose neutral;
+    private Screen previousScreen = Screen.OTHER;
     private boolean armed;
 
-    boolean observe(long timestampMs, boolean inFeed, Float pitch) {
-        if (previousObservation >= 0 && timestampMs - previousObservation > MAX_SAMPLE_GAP_MS) {
+    Action observe(long timestampMs, Screen screen, Pose pose) {
+        if (screen != previousScreen
+                || (previousObservation >= 0 && timestampMs - previousObservation > MAX_SAMPLE_GAP_MS)) {
             interruptGesture();
         }
+        previousScreen = screen;
         previousObservation = timestampMs;
-        if (!inFeed || pitch == null || !Float.isFinite(pitch)) {
+        if (screen == Screen.OTHER || pose == null || !pose.isValid()) {
             interruptGesture();
-            return false;
+            return null;
         }
-        if (neutralPitch == null) {
-            calibrate(timestampMs, pitch);
-            return false;
+        if (neutral == null) {
+            calibrate(timestampMs, pose);
+            return null;
         }
 
-        float offset = pitch - neutralPitch;
-        if (Math.abs(offset) <= NEUTRAL_RANGE) {
+        float pitch = pose.pitch() - neutral.pitch();
+        float yaw = pose.yaw() - neutral.yaw();
+        float movement = Math.max(Math.abs(pitch), Math.abs(yaw));
+        if (movement <= NEUTRAL_RANGE) {
             armed = true;
-        } else if (armed && offset >= CHIN_RAISE) {
-            armed = false;
-            return true;
         }
-        return false;
+        if (!armed || movement < GESTURE_THRESHOLD) {
+            return null;
+        }
+        armed = false;
+        if (Math.abs(yaw) > Math.abs(pitch)) {
+            if (screen == Screen.COMMENTS && yaw < 0) {
+                return Action.CLOSE_COMMENTS;
+            }
+            return screen == Screen.FEED && yaw > 0 ? Action.OPEN_COMMENTS : null;
+        }
+        return screen == Screen.FEED ? (pitch > 0 ? Action.NEXT_SHORT : Action.TOGGLE_LIKE) : null;
     }
 
     boolean isCalibrated() {
-        return neutralPitch != null;
+        return neutral != null;
     }
 
     private void interruptGesture() {
@@ -47,16 +71,19 @@ final class ControlSession {
         armed = false;
     }
 
-    private void calibrate(long timestampMs, float pitch) {
-        minimumPitch = Math.min(minimumPitch, pitch);
-        maximumPitch = Math.max(maximumPitch, pitch);
-        if (calibrationStart < 0 || maximumPitch - minimumPitch > CALIBRATION_RANGE) {
+    private void calibrate(long timestampMs, Pose pose) {
+        minimumPitch = Math.min(minimumPitch, pose.pitch());
+        maximumPitch = Math.max(maximumPitch, pose.pitch());
+        minimumYaw = Math.min(minimumYaw, pose.yaw());
+        maximumYaw = Math.max(maximumYaw, pose.yaw());
+        if (calibrationStart < 0 || maximumPitch - minimumPitch > CALIBRATION_RANGE
+                || maximumYaw - minimumYaw > CALIBRATION_RANGE) {
             calibrationStart = timestampMs;
-            minimumPitch = pitch;
-            maximumPitch = pitch;
+            minimumPitch = maximumPitch = pose.pitch();
+            minimumYaw = maximumYaw = pose.yaw();
         }
         if (timestampMs - calibrationStart >= CALIBRATION_MS) {
-            neutralPitch = (minimumPitch + maximumPitch) / 2f;
+            neutral = new Pose((minimumPitch + maximumPitch) / 2f, (minimumYaw + maximumYaw) / 2f);
             armed = true;
         }
     }

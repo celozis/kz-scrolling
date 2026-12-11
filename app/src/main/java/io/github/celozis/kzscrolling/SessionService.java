@@ -5,7 +5,6 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
-import android.graphics.Rect;
 import android.media.Image;
 import android.os.SystemClock;
 import android.util.Log;
@@ -37,6 +36,7 @@ public final class SessionService extends LifecycleService {
     private static final long MAX_RESULT_AGE_MS = 350;
 
     private ControlSession session;
+    private FeedAccessibilityService accessibility;
     private FaceDetector detector;
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
@@ -76,12 +76,14 @@ public final class SessionService extends LifecycleService {
             stopSelf();
             return;
         }
-        if (FeedAccessibilityService.connected() == null) {
+        accessibility = FeedAccessibilityService.connected();
+        if (accessibility == null) {
             stopSelf();
             return;
         }
 
         session = new ControlSession();
+        accessibility.beginSession(session);
         detector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
                 .build());
@@ -118,17 +120,17 @@ public final class SessionService extends LifecycleService {
             return;
         }
         lastSample = capturedAt;
-        FeedAccessibilityService accessibility = FeedAccessibilityService.connected();
-        if (accessibility == null || accessibility.activeViewport() == null) {
+        FeedProfile.Screen screen = accessibility.activeScreen();
+        if (screen.kind() == ControlSession.Screen.OTHER) {
             frame.close();
-            observe(capturedAt, null);
+            observe(capturedAt, screen, null);
             return;
         }
 
         Image image = frame.getImage();
         if (image == null) {
             frame.close();
-            observe(capturedAt, null);
+            observe(capturedAt, screen, null);
             return;
         }
         try {
@@ -143,7 +145,9 @@ public final class SessionService extends LifecycleService {
                     return;
                 }
                 boolean fresh = SystemClock.elapsedRealtime() - capturedAt <= MAX_RESULT_AGE_MS;
-                observe(capturedAt, fresh ? pitchOf(result.getResult()) : null);
+                FeedProfile.Screen current = accessibility.activeScreen();
+                observe(capturedAt, current,
+                        fresh && screen.equals(current) ? poseOf(result.getResult()) : null);
             });
         } catch (RuntimeException error) {
             frame.close();
@@ -151,25 +155,25 @@ public final class SessionService extends LifecycleService {
         }
     }
 
-    private static Float pitchOf(List<Face> faces) {
+    private static ControlSession.Pose poseOf(List<Face> faces) {
         if (faces.size() != 1) {
             return null;
         }
         Face face = faces.get(0);
-        return Math.abs(face.getHeadEulerAngleY()) <= 25f && Math.abs(face.getHeadEulerAngleZ()) <= 25f
-                ? face.getHeadEulerAngleX() : null;
+        // ML Kit reports yaw from the camera's point of view, opposite the user's turn.
+        return Math.abs(face.getHeadEulerAngleY()) <= 50f && Math.abs(face.getHeadEulerAngleZ()) <= 25f
+                ? new ControlSession.Pose(face.getHeadEulerAngleX(), -face.getHeadEulerAngleY()) : null;
     }
 
-    private void observe(long capturedAt, Float pitch) {
+    private void observe(long capturedAt, FeedProfile.Screen screen, ControlSession.Pose pose) {
         if (session == null) {
             return;
         }
-        FeedAccessibilityService accessibility = FeedAccessibilityService.connected();
-        Rect viewport = accessibility == null ? null : accessibility.activeViewport();
-        if (session.observe(capturedAt, viewport != null, pitch) && accessibility.advance(viewport)) {
-            Log.i(TAG, "Next Short gesture dispatched");
+        ControlSession.Action action = session.observe(capturedAt, screen.kind(), pose);
+        if (action != null) {
+            accessibility.execute(session, action, screen);
         }
-        int text = viewport == null ? R.string.notification_waiting
+        int text = screen.kind() == ControlSession.Screen.OTHER ? R.string.notification_waiting
                 : session.isCalibrated() ? R.string.notification_ready : R.string.notification_calibrating;
         if (text != notificationText) {
             notificationText = text;
@@ -203,6 +207,9 @@ public final class SessionService extends LifecycleService {
 
     @Override
     public void onDestroy() {
+        if (accessibility != null) {
+            accessibility.endSession(session);
+        }
         session = null;
         if (analysis != null) {
             analysis.clearAnalyzer();

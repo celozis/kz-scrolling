@@ -19,7 +19,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Toast;
 import androidx.annotation.RequiresApi;
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Objects;
 
 public final class FeedAccessibilityService extends AccessibilityService {
@@ -35,8 +37,8 @@ public final class FeedAccessibilityService extends AccessibilityService {
     private FeedProfile.Layout layout;
     private ButtonSearch pending;
 
-    private record ButtonSearch(ControlSession.Action action, FeedProfile.Layout layout, Rect bounds) {}
-    private record FoundButton(Rect bounds, ButtonTemplateMatcher.Match match) {}
+    private record ButtonSearch(ControlSession.Action action, FeedProfile.Layout layout, List<Rect> regions) {}
+    private record FoundButton(List<Rect> regions, ButtonTemplateMatcher.Match match) {}
 
     static FeedAccessibilityService connected() {
         return connected;
@@ -102,7 +104,7 @@ public final class FeedAccessibilityService extends AccessibilityService {
             return;
         }
         if (observed.kind() == ControlSession.Screen.COMMENTS) {
-            if (action == ControlSession.Action.CLOSE_COMMENTS && performGlobalAction(GLOBAL_ACTION_BACK)) {
+            if (action == ControlSession.Action.CLOSE_COMMENTS && closeComments()) {
                 Log.i(TAG, "Close comments dispatched");
             }
         } else if (observed.kind() == ControlSession.Screen.FEED) {
@@ -117,27 +119,49 @@ public final class FeedAccessibilityService extends AccessibilityService {
         }
     }
 
+    @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
+    private boolean closeComments() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return false;
+        }
+        try {
+            if (!profile.packageName().contentEquals(root.getPackageName())) {
+                return false;
+            }
+            return profile.closeComments(root)
+                    || (profile.screen(root).kind() == ControlSession.Screen.COMMENTS
+                            && performGlobalAction(GLOBAL_ACTION_BACK));
+        } finally {
+            root.recycle();
+        }
+    }
+
     private void findAndTap(ControlSession.Action action, FeedProfile.Layout target) {
-        Rect bounds = buttonBounds(action, target);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || bounds == null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             buttonMissing(action);
             return;
         }
-        queuedSearches.addLast(new ButtonSearch(action, target, bounds));
+        List<Rect> regions = buttonRegions(action, target);
+        if (regions.isEmpty()) {
+            buttonMissing(action);
+            return;
+        }
+        queuedSearches.addLast(new ButtonSearch(action, target, regions));
         if (pending == null) {
             startNextSearch();
         }
     }
 
     @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
-    private Rect buttonBounds(ControlSession.Action action, FeedProfile.Layout target) {
+    private List<Rect> buttonRegions(ControlSession.Action action, FeedProfile.Layout target) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
-            return null;
+            return Collections.emptyList();
         }
         try {
             return root.getWindowId() == target.windowId()
-                    ? profile.buttonBounds(root, target.viewport(), action) : null;
+                    ? profile.buttonRegions(root, target.viewport(), action) : Collections.emptyList();
         } finally {
             root.recycle();
         }
@@ -199,9 +223,9 @@ public final class FeedAccessibilityService extends AccessibilityService {
                 if (image != null) {
                     try {
                         FoundButton found = buttons.get(action);
-                        ButtonTemplateMatcher.Match previous = found != null && found.bounds().equals(search.bounds())
+                        ButtonTemplateMatcher.Match previous = found != null && found.regions().equals(search.regions())
                                 ? found.match() : null;
-                        match = matcher.find(image, search.bounds(), profile.buttonTemplates(action), previous);
+                        match = matcher.find(image, search.regions(), profile.buttonTemplates(action), previous);
                     } finally {
                         image.recycle();
                     }
@@ -213,7 +237,7 @@ public final class FeedAccessibilityService extends AccessibilityService {
         if (!isCurrent(search)) {
             return;
         }
-        if (!search.bounds().equals(buttonBounds(action, search.layout()))) {
+        if (!search.regions().equals(buttonRegions(action, search.layout()))) {
             buttons.remove(action);
             startNextSearch();
             return;
@@ -224,7 +248,7 @@ public final class FeedAccessibilityService extends AccessibilityService {
             startNextSearch();
             return;
         }
-        buttons.put(action, new FoundButton(search.bounds(), match));
+        buttons.put(action, new FoundButton(search.regions(), match));
         Path tap = new Path();
         tap.moveTo(match.x(), match.y());
         if (dispatchGesture(new GestureDescription.Builder()

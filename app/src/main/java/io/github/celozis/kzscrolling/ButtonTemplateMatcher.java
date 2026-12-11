@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable;
 import androidx.core.content.res.ResourcesCompat;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 final class ButtonTemplateMatcher {
@@ -16,9 +17,10 @@ final class ButtonTemplateMatcher {
     private static final int BORDER = (GRID - GLYPH) / 2;
     private static final float MIN_INK = 0.60f;
     private static final float MIN_CONTRAST = 0.27f;
+    private static final float MIN_SCORE_LEAD = 0.06f;
     private static final int[] ICON_SIZES_DP = {24, 28, 32, 22, 26, 30, 36};
 
-    record Match(int x, int y, int size) {}
+    record Match(int x, int y, int size, float confidence) {}
 
     private record Template(int[] ink, int[] background, int[] innerBackground) {}
 
@@ -29,7 +31,32 @@ final class ButtonTemplateMatcher {
         this.context = context;
     }
 
-    Match find(Bitmap image, Rect bounds, int[] drawableIds, Match previous) {
+    Match find(Bitmap image, List<Rect> regions, int[] drawableIds, Match previous) {
+        Template[] masks = new Template[drawableIds.length];
+        for (int i = 0; i < drawableIds.length; i++) {
+            masks[i] = templates.computeIfAbsent(drawableIds[i], this::loadTemplate);
+        }
+        if (regions.size() == 1) {
+            return findInRegion(image, regions.get(0), masks, previous);
+        }
+        Match best = null;
+        float second = 0;
+        for (Rect region : regions) {
+            Match match = findInRegion(image, region, masks, null);
+            if (match == null) {
+                continue;
+            }
+            if (best == null || match.confidence() > best.confidence()) {
+                second = best == null ? 0 : best.confidence();
+                best = match;
+            } else {
+                second = Math.max(second, match.confidence());
+            }
+        }
+        return best != null && best.confidence() - second >= MIN_SCORE_LEAD ? best : null;
+    }
+
+    private Match findInRegion(Bitmap image, Rect bounds, Template[] masks, Match previous) {
         Rect crop = new Rect(bounds);
         if (!crop.intersect(0, 0, image.getWidth(), image.getHeight())) {
             return null;
@@ -44,11 +71,6 @@ final class ButtonTemplateMatcher {
             int minimum = Math.min((pixel >> 16) & 255, Math.min((pixel >> 8) & 255, pixel & 255));
             whiteness[i] = Math.max(0, minimum - 155) / 100f;
         }
-        Template[] masks = new Template[drawableIds.length];
-        for (int i = 0; i < drawableIds.length; i++) {
-            masks[i] = templates.computeIfAbsent(drawableIds[i], this::loadTemplate);
-        }
-
         if (previous != null && crop.height() <= 2 * crop.width()
                 && score(whiteness, crop, masks, previous.x(), previous.y(), previous.size()) >= MIN_CONTRAST) {
             return previous;
@@ -70,7 +92,7 @@ final class ButtonTemplateMatcher {
                     scores[index] = Math.max(scores[index], score);
                     if (score > bestScore) {
                         bestScore = score;
-                        best = new Match(x, y, size);
+                        best = new Match(x, y, size, score);
                     }
                 }
             }
@@ -80,7 +102,7 @@ final class ButtonTemplateMatcher {
         }
         // A second plausible icon elsewhere in the search area makes the coordinates unreliable.
         for (int i = 0; i < scores.length; i++) {
-            if (scores[i] >= bestScore - 0.06f
+            if (scores[i] >= bestScore - MIN_SCORE_LEAD
                     && Math.max(Math.abs(crop.left + i % columns * step - best.x()),
                             Math.abs(crop.top + i / columns * step - best.y())) >= best.size() / 2) {
                 return null;

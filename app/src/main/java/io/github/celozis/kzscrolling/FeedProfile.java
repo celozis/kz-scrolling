@@ -2,6 +2,7 @@ package io.github.celozis.kzscrolling;
 
 import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.List;
 
 interface FeedProfile {
     record Layout(int windowId, Rect viewport) {}
@@ -14,7 +15,9 @@ interface FeedProfile {
 
     Screen screen(AccessibilityNodeInfo root);
 
-    Rect buttonBounds(AccessibilityNodeInfo root, Rect viewport, ControlSession.Action action);
+    List<Rect> buttonRegions(AccessibilityNodeInfo root, Rect viewport, ControlSession.Action action);
+
+    boolean closeComments(AccessibilityNodeInfo root);
 
     int[] buttonTemplates(ControlSession.Action action);
 }

@@ -2,6 +2,8 @@ package io.github.celozis.kzscrolling;
 
 import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -44,7 +46,7 @@ final class ShortsProfile implements FeedProfile {
     }
 
     @Override
-    public Rect buttonBounds(AccessibilityNodeInfo root, Rect viewport, ControlSession.Action action) {
+    public List<Rect> buttonRegions(AccessibilityNodeInfo root, Rect viewport, ControlSession.Action action) {
         Rect bounds;
         if (action == ControlSession.Action.TOGGLE_LIKE) {
             bounds = visibleBounds(root, "reel_dyn_like", "reel_like_button");
@@ -57,15 +59,69 @@ final class ShortsProfile implements FeedProfile {
                 bounds = labelledButton(root, viewport, COMMENTS_LABEL, "comment", "комментари");
             }
         }
-        if (bounds == null) {
-            // Some versions expose just the whole rail. Keep the visual search inside that rail.
-            bounds = visibleBounds(root, "reel_video_interactions");
-            if (bounds == null || bounds.width() > viewport.width() * 0.25f
-                    || bounds.centerX() <= viewport.left + viewport.width() * 0.75f) {
-                return null;
+        if (bounds != null && bounds.intersect(viewport)) {
+            return Collections.singletonList(bounds);
+        }
+        List<Rect> regions = footerButtonRegions(root, viewport);
+        if (!regions.isEmpty()) {
+            return regions;
+        }
+        // The player can draw its action rail without exposing any of its nodes to the service.
+        // Search the lower right of the already verified Shorts viewport and require a unique icon.
+        return Collections.singletonList(new Rect(
+                viewport.right - viewport.width() / 5,
+                viewport.top + viewport.height() * 2 / 5,
+                viewport.right,
+                viewport.bottom));
+    }
+
+    @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
+    private static List<Rect> footerButtonRegions(AccessibilityNodeInfo root, Rect viewport) {
+        List<Rect> regions = new ArrayList<>();
+        Rect rail = new Rect();
+        for (AccessibilityNodeInfo footer : root.findAccessibilityNodeInfosByViewId(
+                PACKAGE + ":id/reel_player_footer_container")) {
+            if (footer.isVisibleToUser()) {
+                collectFooterButtons(footer, viewport, regions, rail);
+            }
+            footer.recycle();
+        }
+        if (regions.isEmpty() && !rail.isEmpty()) {
+            regions.add(rail);
+        }
+        return regions;
+    }
+
+    @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
+    private static void collectFooterButtons(
+            AccessibilityNodeInfo node, Rect viewport, List<Rect> regions, Rect rail) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (!node.isVisibleToUser() || !bounds.intersect(viewport)) {
+            return;
+        }
+        if (bounds.left >= viewport.left + viewport.width() * 0.75f) {
+            if (node.isClickable() && bounds.height() >= bounds.width() / 2
+                    && bounds.height() <= bounds.width() * 2) {
+                // The icon occupies the top of each slot. The count or label sits below it.
+                bounds.bottom = bounds.top + bounds.height() * 2 / 3;
+                if (!regions.contains(bounds)) {
+                    regions.add(bounds);
+                }
+                return;
+            }
+            // Some Shorts expose one anonymous node for the visible action rail.
+            if (bounds.height() > bounds.width() * 2 && bounds.height() > rail.height()) {
+                rail.set(bounds);
             }
         }
-        return bounds.intersect(viewport) ? bounds : null;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                collectFooterButtons(child, viewport, regions, rail);
+                child.recycle();
+            }
+        }
     }
 
     @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
@@ -118,7 +174,8 @@ final class ShortsProfile implements FeedProfile {
     @Override
     public int[] buttonTemplates(ControlSession.Action action) {
         return switch (action) {
-            case TOGGLE_LIKE -> new int[] {R.drawable.shorts_like_outline, R.drawable.shorts_like_filled};
+            case TOGGLE_LIKE -> new int[] {R.drawable.shorts_heart_outline, R.drawable.shorts_heart_filled,
+                    R.drawable.shorts_like_outline, R.drawable.shorts_like_filled};
             case OPEN_COMMENTS -> new int[] {R.drawable.shorts_comments};
             default -> throw new IllegalArgumentException("Action has no button template: " + action);
         };
@@ -126,12 +183,17 @@ final class ShortsProfile implements FeedProfile {
 
     @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
     private static boolean hasCommentsHeader(AccessibilityNodeInfo panel) {
+        if (visibleBounds(panel, "sort_menu_anchor") != null) {
+            return true;
+        }
         for (String title : new String[] {"Comments", "Комментарии"}) {
             List<AccessibilityNodeInfo> nodes = panel.findAccessibilityNodeInfosByText(title);
             boolean found = false;
             for (AccessibilityNodeInfo node : nodes) {
-                found |= node.isVisibleToUser() && title.contentEquals(
-                        node.getText() == null ? "" : node.getText());
+                CharSequence description = node.getContentDescription();
+                found |= node.isVisibleToUser() && (title.contentEquals(
+                        node.getText() == null ? "" : node.getText())
+                        || (description != null && description.toString().startsWith(title + ". ")));
                 node.recycle();
             }
             if (found) {
@@ -139,6 +201,25 @@ final class ShortsProfile implements FeedProfile {
             }
         }
         return false;
+    }
+
+    @Override
+    @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
+    public boolean closeComments(AccessibilityNodeInfo root) {
+        if (screen(root).kind() != ControlSession.Screen.COMMENTS) {
+            return false;
+        }
+        boolean clicked = false;
+        for (AccessibilityNodeInfo header : root.findAccessibilityNodeInfosByViewId(PACKAGE + ":id/header_container")) {
+            for (AccessibilityNodeInfo button : header.findAccessibilityNodeInfosByViewId(PACKAGE + ":id/close_button")) {
+                if (!clicked && button.isVisibleToUser() && button.isClickable()) {
+                    clicked = button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+                button.recycle();
+            }
+            header.recycle();
+        }
+        return clicked;
     }
 
     private static Rect visibleBounds(AccessibilityNodeInfo root, String first, String second) {

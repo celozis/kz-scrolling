@@ -70,7 +70,7 @@ public final class FeedAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        stopSession();
+        // This service has no accessibility feedback to interrupt.
     }
 
     @Override

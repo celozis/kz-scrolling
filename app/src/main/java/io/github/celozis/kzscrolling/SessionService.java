@@ -46,7 +46,10 @@ public final class SessionService extends LifecycleService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         super.onStartCommand(intent, flags, startId);
-        if (intent == null || STOP.equals(intent.getAction())) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            Log.i(TAG, "Stop requested from notification");
+            stopSelf();
+        } else if (intent == null) {
             stopSelf();
         } else if (session == null) {
             startSession();

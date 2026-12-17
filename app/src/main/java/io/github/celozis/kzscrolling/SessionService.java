@@ -5,42 +5,33 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
-import android.media.Image;
 import android.os.SystemClock;
 import android.util.Log;
 import android.widget.Toast;
-import androidx.annotation.OptIn;
 import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ExperimentalGetImage;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.LifecycleService;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.face.Face;
-import com.google.mlkit.vision.face.FaceDetection;
-import com.google.mlkit.vision.face.FaceDetector;
-import com.google.mlkit.vision.face.FaceDetectorOptions;
-import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 
 public final class SessionService extends LifecycleService {
     private static final String TAG = "ShortsControl";
     private static final String CHANNEL = "control_session";
+    private static final String RESET_NEUTRAL = "io.github.celozis.kzscrolling.RESET_NEUTRAL";
     private static final String STOP = "io.github.celozis.kzscrolling.STOP";
     private static final int NOTIFICATION_ID = 1;
-    private static final long SAMPLE_INTERVAL_MS = 75;
-    private static final long MAX_RESULT_AGE_MS = 350;
 
     private ControlSession session;
     private FeedAccessibilityService accessibility;
-    private FaceDetector detector;
+    private FacePipeline pipeline;
+    private CameraUse.Lease lease;
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
-    private long lastSample;
+    private final FrameCadence cadence = new FrameCadence();
     private int notificationText;
 
     @Override
@@ -49,6 +40,13 @@ public final class SessionService extends LifecycleService {
         if (intent != null && STOP.equals(intent.getAction())) {
             Log.i(TAG, "Stop requested from notification");
             stopSelf();
+        } else if (intent != null && RESET_NEUTRAL.equals(intent.getAction())) {
+            NeutralHandoff.SHARED.clear();
+            if (session != null) {
+                session.resetNeutral();
+                notificationText = R.string.notification_calibrating;
+                getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification());
+            } else stopSelf();
         } else if (intent == null) {
             stopSelf();
         } else if (session == null) {
@@ -58,6 +56,7 @@ public final class SessionService extends LifecycleService {
     }
 
     private void startSession() {
+        LiveDiagnostics.starting();
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(
                 CHANNEL, getText(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW));
@@ -72,21 +71,29 @@ public final class SessionService extends LifecycleService {
         NotificationChannel channel = notifications.getNotificationChannel(CHANNEL);
         if (!notifications.areNotificationsEnabled()
                 || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            LiveDiagnostics.camera = LiveDiagnostics.Camera.NO_NOTIFICATIONS;
             Toast.makeText(this, R.string.notifications_required, Toast.LENGTH_LONG).show();
             stopSelf();
             return;
         }
         accessibility = FeedAccessibilityService.connected();
         if (accessibility == null) {
+            LiveDiagnostics.camera = LiveDiagnostics.Camera.NO_ACCESSIBILITY;
             stopSelf();
             return;
         }
 
-        session = new ControlSession();
+        lease = CameraUse.SHARED.acquire(CameraUse.Mode.LIVE);
+        if (lease == null) {
+            LiveDiagnostics.camera = LiveDiagnostics.Camera.BUSY;
+            stopSelf();
+            return;
+        }
+        var prefs = getSharedPreferences("control", MODE_PRIVATE);
+        session = ControlPreset.decode(prefs.getString("gestures", null), prefs.getString("thresholds", null))
+                .newSession();
         accessibility.beginSession(session);
-        detector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .build());
+        pipeline = new FacePipeline();
         Executor main = ContextCompat.getMainExecutor(this);
         ListenableFuture<ProcessCameraProvider> ready = ProcessCameraProvider.getInstance(this);
         ready.addListener(() -> bindCamera(ready, main), main);
@@ -98,11 +105,12 @@ public final class SessionService extends LifecycleService {
         }
         try {
             provider = ready.get();
-            analysis = new ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build();
+            int rotation = CameraFrames.rotation(this);
+            session.useNeutral(NeutralHandoff.SHARED.take(rotation, SystemClock.elapsedRealtime()));
+            analysis = CameraFrames.analysis(rotation);
             analysis.setAnalyzer(main, this::analyze);
             provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
+            LiveDiagnostics.camera = LiveDiagnostics.Camera.BOUND;
             Log.i(TAG, "Front camera bound");
         } catch (ExecutionException | RuntimeException error) {
             cameraUnavailable(error);
@@ -112,69 +120,73 @@ public final class SessionService extends LifecycleService {
         }
     }
 
-    @OptIn(markerClass = ExperimentalGetImage.class)
     private void analyze(ImageProxy frame) {
         long capturedAt = SystemClock.elapsedRealtime();
-        if (session == null || capturedAt - lastSample < SAMPLE_INTERVAL_MS) {
+        if (session == null || !cadence.accept(capturedAt)) {
             frame.close();
             return;
         }
-        lastSample = capturedAt;
+        int rotation = CameraFrames.rotation(this);
+        if (analysis.getTargetRotation() != rotation) {
+            analysis.setTargetRotation(rotation);
+            session.resetNeutral();
+            cadence.reset();
+            LiveDiagnostics.inputDrop = LiveDiagnostics.InputDrop.ROTATION;
+            frame.close();
+            return;
+        }
         FeedProfile.Screen screen = accessibility.activeScreen();
+        PresentationGate.Ticket capturedOn = accessibility.presentation();
         if (screen.kind() == ControlSession.Screen.OTHER) {
             frame.close();
-            observe(capturedAt, screen, null);
+            if (LiveDiagnostics.screen == null || LiveDiagnostics.screen == ControlSession.Screen.OTHER)
+                LiveDiagnostics.inputDrop = LiveDiagnostics.InputDrop.UNSUPPORTED_SCREEN;
+            observe(capturedAt, screen, null, capturedOn);
             return;
         }
-
-        Image image = frame.getImage();
-        if (image == null) {
-            frame.close();
-            observe(capturedAt, screen, null);
-            return;
-        }
-        try {
-            InputImage input = InputImage.fromMediaImage(image, frame.getImageInfo().getRotationDegrees());
-            detector.process(input).addOnCompleteListener(result -> {
-                frame.close();
-                if (session == null) {
-                    return;
-                }
-                if (!result.isSuccessful()) {
-                    cameraUnavailable(result.getException());
-                    return;
-                }
-                boolean fresh = SystemClock.elapsedRealtime() - capturedAt <= MAX_RESULT_AGE_MS;
-                FeedProfile.Screen current = accessibility.activeScreen();
-                observe(capturedAt, current,
-                        fresh && screen.equals(current) ? poseOf(result.getResult()) : null);
-            });
-        } catch (RuntimeException error) {
-            frame.close();
-            cameraUnavailable(error);
-        }
+        pipeline.analyze(frame, false, ContextCompat.getMainExecutor(this), sample -> {
+            if (session == null) return;
+            FeedProfile.Screen current = accessibility.activeScreen();
+            PresentationGate.Ticket sampledOn = accessibility.presentation();
+            long now = SystemClock.elapsedRealtime();
+            long age = Math.max(0, now - capturedAt);
+            LiveDiagnostics.InputDrop drop = rotation != CameraFrames.rotation(this) ? LiveDiagnostics.InputDrop.ROTATION
+                    : !accessibility.stillShowing(capturedOn) ? LiveDiagnostics.InputDrop.SCREEN_CHANGED
+                    : !FrameCadence.fresh(capturedAt, now) ? LiveDiagnostics.InputDrop.LATE : LiveDiagnostics.InputDrop.NONE;
+            boolean accepted = drop == LiveDiagnostics.InputDrop.NONE;
+            if (current.kind() != ControlSession.Screen.OTHER) {
+                LiveDiagnostics.inputDrop = drop;
+                LiveDiagnostics.frameAgeMs = age;
+                LiveDiagnostics.tracking = accepted ? sample.tracking() : null;
+            }
+            observe(capturedAt, current, accepted ? sample.pose() : null, sampledOn);
+        }, this::cameraUnavailable);
     }
 
-    private static ControlSession.Pose poseOf(List<Face> faces) {
-        if (faces.size() != 1) {
-            return null;
-        }
-        Face face = faces.get(0);
-        // ML Kit reports yaw from the camera's point of view, opposite the user's turn.
-        return Math.abs(face.getHeadEulerAngleY()) <= 50f && Math.abs(face.getHeadEulerAngleZ()) <= 25f
-                ? new ControlSession.Pose(face.getHeadEulerAngleX(), -face.getHeadEulerAngleY()) : null;
-    }
-
-    private void observe(long capturedAt, FeedProfile.Screen screen, ControlSession.Pose pose) {
-        if (session == null) {
-            return;
-        }
+    private void observe(long capturedAt, FeedProfile.Screen screen, ControlSession.Pose pose,
+                         PresentationGate.Ticket sampledOn) {
+        if (session == null) return;
         ControlSession.Action action = session.observe(capturedAt, screen.kind(), pose);
+        if (screen.kind() != ControlSession.Screen.OTHER || LiveDiagnostics.screen == null
+                || LiveDiagnostics.screen == ControlSession.Screen.OTHER) {
+            LiveDiagnostics.screen = screen.kind();
+            LiveDiagnostics.stage = session.stage();
+            LiveDiagnostics.neutral = session.neutralSource();
+            String pkg = sampledOn.key().packageName();
+            LiveDiagnostics.profile = pkg.equals("com.instagram.android") ? "Instagram Reels"
+                    : pkg.equals("com.google.android.youtube") ? "YouTube Shorts" : null;
+        }
         if (action != null) {
-            accessibility.execute(session, action, screen);
+            long diagnostic = LiveDiagnostics.recognized(action, session.candidate());
+            accessibility.execute(session, action, screen, sampledOn, capturedAt, diagnostic);
+        }
+        if (action == null && session.commentVelocity() != 0f) {
+            accessibility.scrollComments(session, screen, session.commentVelocity(), capturedAt);
         }
         int text = screen.kind() == ControlSession.Screen.OTHER ? R.string.notification_waiting
-                : session.isCalibrated() ? R.string.notification_ready : R.string.notification_calibrating;
+                : !session.isCalibrated() ? R.string.notification_calibrating
+                : session.neutralSource() == ControlSession.NeutralSource.PREVIEW_PENDING
+                    ? R.string.cal_notification_reference : R.string.notification_ready;
         if (text != notificationText) {
             notificationText = text;
             getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification());
@@ -188,6 +200,8 @@ public final class SessionService extends LifecycleService {
                 new Intent(this, MainActivity.class), pendingFlags);
         PendingIntent stop = PendingIntent.getService(this, 0,
                 new Intent(this, SessionService.class).setAction(STOP), pendingFlags);
+        PendingIntent reset = PendingIntent.getService(this, 1,
+                new Intent(this, SessionService.class).setAction(RESET_NEUTRAL), pendingFlags);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_control)
                 .setContentTitle(getText(R.string.app_name))
@@ -195,11 +209,13 @@ public final class SessionService extends LifecycleService {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setShowWhen(false)
+                .addAction(new Notification.Action.Builder(null, getText(R.string.cal_neutral), reset).build())
                 .addAction(new Notification.Action.Builder(null, getText(R.string.stop), stop).build())
                 .build();
     }
 
     private void cameraUnavailable(Exception error) {
+        LiveDiagnostics.camera = LiveDiagnostics.Camera.ERROR;
         Log.w(TAG, "Camera session could not continue", error);
         Toast.makeText(this, R.string.camera_error, Toast.LENGTH_LONG).show();
         stopSelf();
@@ -211,12 +227,19 @@ public final class SessionService extends LifecycleService {
             accessibility.endSession(session);
         }
         session = null;
-        if (analysis != null) {
-            analysis.clearAnalyzer();
-            provider.unbind(analysis);
-        }
-        if (detector != null) {
-            detector.close();
+        try {
+            if (analysis != null) {
+                analysis.clearAnalyzer();
+                provider.unbind(analysis);
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not unbind camera", error);
+        } finally {
+            try {
+                if (pipeline != null) pipeline.close();
+            } finally {
+                CameraUse.SHARED.release(lease);
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         Log.i(TAG, "Session stopped");

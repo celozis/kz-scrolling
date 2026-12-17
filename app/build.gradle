@@ -10,9 +10,13 @@ android {
         applicationId 'io.github.celozis.kzscrolling'
         minSdk 26
         targetSdk 35
+        testInstrumentationRunner 'io.github.celozis.kzscrolling.PhoneChecks'
         versionCode 1
         versionName '0.1.0'
     }
+
+    // Reuse the same behavior specs on ART without a network dependency on a device test framework.
+    sourceSets.androidTest.java.srcDir 'src/test/java'
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -26,4 +30,5 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-service:2.8.7'
     implementation 'com.google.mlkit:face-detection:16.1.7'
     testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'junit:junit:4.13.2'
 }

@@ -1,0 +1,56 @@
+<resources>
+    <string name="calibration">Калибровка жестов</string>
+    <string name="calibration_hint">Смотрите в зеркало и пробуйте жесты. Здесь приложение ничего не нажимает. Точки отмечают только то, что нашла камера.</string>
+    <string name="cal_camera_start">Включить камеру</string>
+    <string name="cal_camera_stop">Остановить камеру</string>
+    <string name="cal_camera_opening">Фронтальная камера: подключение…</string>
+    <string name="cal_camera_ready">Фронтальная камера: подключена, ждём кадр</string>
+    <string name="cal_camera_tracking">Фронтальная камера: работает</string>
+    <string name="cal_camera_empty">Фронтальная камера: нет свежих кадров</string>
+    <string name="cal_camera_stopped">Фронтальная камера: выключена</string>
+    <string name="cal_camera_error">Не удалось открыть камеру или обработать кадр. Проверьте разрешение и попробуйте снова.</string>
+    <string name="cal_camera_busy">Камера ещё занята обычным режимом. Попробуйте снова.</string>
+    <string name="cal_camera_permission">Нужно разрешение на камеру. Если запрос не появляется, выдайте доступ в настройках Android.</string>
+    <string name="cal_screen">Проверять как на экране</string>
+    <string name="cal_neutral">Заново снять нейтраль</string>
+    <string name="cal_thresholds">Пороги жестов</string>
+    <string name="cal_thresholds_hint">Изменения сразу применяются в проверке и сохраняются для следующего обычного сеанса. Для подмигивания меньший процент означает, что глаз нужно закрыть сильнее.</string>
+    <string name="cal_reset_thresholds">По умолчанию</string>
+    <string name="cal_save_thresholds">Сохранить</string>
+    <string name="cal_threshold_row">%1$s: %2$s%3$s</string>
+    <string name="cal_last_events">Проверочные события</string>
+    <string name="cal_await_events">Ещё ничего не сработало.</string>
+    <string name="cal_trace">%1$s с  ·  %2$s</string>
+    <string name="cal_trace_action">Сработал бы жест: %1$s</string>
+    <string name="cal_trace_scroll_down">Началась бы прокрутка вниз</string>
+    <string name="cal_trace_scroll_up">Началась бы прокрутка вверх</string>
+    <string name="cal_trace_scroll_stop">Прокрутка остановилась бы</string>
+    <string name="cal_reference_feed">Пороги: дальше — %1$s; лайк — %2$s; комментарии — %3$s. Подмигивание: левый глаз ≤%4$d%%, правый ≤%5$d%%, затем открыть.</string>
+    <string name="cal_reference_comments">Наклон вверх или вниз от %1$s° начинает прокрутку. Закрыть — %2$s.</string>
+    <string name="cal_reference_share">Закрыть — %1$s. Остальные жесты здесь не выполняются.</string>
+    <string name="cal_trace_angle">%1$s° при пороге %2$s°</string>
+    <string name="cal_trace_eye">глаз закрывался до %1$s открытости</string>
+    <string name="cal_candidate">%1$s: %2$s° / порог %3$s°</string>
+    <string name="cal_neutral_delta">От нейтрали: наклон %1$s°, поворот %2$s°</string>
+    <string name="cal_raw_pose">С камеры: наклон %1$s°, поворот %2$s°</string>
+    <string name="cal_eyes">Глаза открыты: левый %1$s, правый %2$s</string>
+    <string name="cal_scroll_velocity">Прокрутка: %1$s от максимума (− вверх / + вниз)</string>
+    <string name="cal_progress">Калибровка нейтрали: %1$d%%. Смотрите прямо, не двигаясь.</string>
+    <string name="cal_reference_saved">Эта нейтраль доступна для следующего сеанса в течение двух минут.</string>
+    <string name="cal_notification_reference">Вернитесь в позу калибровки или нажмите «Заново снять нейтраль».</string>
+    <string name="cal_live_age">Задержка кадра: %1$d мс</string>
+    <string name="cal_live_title">Что было в обычном режиме</string>
+    <string name="cal_live_line">%1$s • экран: %2$s • %3$s</string>
+    <string name="cal_live_action">%1$s: %2$s</string>
+    <string name="cal_mapping">Глаза указаны с вашей стороны. В обычном режиме действие ещё зависит от распознанной ленты и её кнопок.</string>
+    <string-array name="cal_screens">
+        <item>Лента</item><item>Комментарии</item><item>Меню «Поделиться»</item>
+    </string-array>
+    <string-array name="cal_threshold_names">
+        <item>Следующий ролик</item><item>Лайк — вертикальный жест</item>
+        <item>Открыть комментарии</item><item>Закрыть панель</item>
+        <item>Начать прокрутку комментариев</item>
+        <item>Подмигивание левым — открытость глаза</item>
+        <item>Подмигивание правым — открытость глаза</item>
+    </string-array>
+</resources>

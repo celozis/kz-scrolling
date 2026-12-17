@@ -31,18 +31,15 @@ final class ShortsProfile implements FeedProfile {
         if (feed == null) {
             return Screen.OTHER;
         }
-        if (visibleBounds(root, "reel_comments_panel") != null) {
-            return new Screen(ControlSession.Screen.COMMENTS, null);
-        }
-        ControlSession.Screen panel = panelScreen(root);
-        if (panel != null) {
-            return new Screen(panel, null);
-        }
+        Rect comments = visibleBounds(root, "reel_comments_panel");
+        if (comments != null) return new Screen(ControlSession.Screen.COMMENTS, new Layout(PACKAGE, root.getWindowId(), comments));
+        Screen panel = panelScreen(root);
+        if (panel != null) return panel;
         Rect player = visibleBounds(root, "reel_recycler");
         if (player == null || !feed.intersect(player) || feed.height() <= feed.width()) {
             return Screen.OTHER;
         }
-        return new Screen(ControlSession.Screen.FEED, new Layout(root.getWindowId(), feed));
+        return new Screen(ControlSession.Screen.FEED, new Layout(PACKAGE, root.getWindowId(), feed));
     }
 
     @Override
@@ -125,16 +122,19 @@ final class ShortsProfile implements FeedProfile {
     }
 
     @SuppressWarnings("deprecation") // recycle() is still used on Android versions before API 33.
-    private static ControlSession.Screen panelScreen(AccessibilityNodeInfo root) {
-        ControlSession.Screen screen = null;
+    private static Screen panelScreen(AccessibilityNodeInfo root) {
+        Screen screen = null;
         for (String id : new String[] {"engagement_panel_wrapper", "app_engagement_panel_wrapper",
                 "bottom_sheet", "design_bottom_sheet"}) {
             for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByViewId(PACKAGE + ":id/" + id)) {
                 if (node.isVisibleToUser()) {
                     if (hasCommentsHeader(node)) {
-                        screen = ControlSession.Screen.COMMENTS;
+                        Rect panel = new Rect();
+                        node.getBoundsInScreen(panel);
+                        if (!panel.isEmpty()) screen = new Screen(ControlSession.Screen.COMMENTS,
+                                new Layout(PACKAGE, root.getWindowId(), panel));
                     } else if (screen == null) {
-                        screen = ControlSession.Screen.OTHER;
+                        screen = Screen.OTHER;
                     }
                 }
                 node.recycle();

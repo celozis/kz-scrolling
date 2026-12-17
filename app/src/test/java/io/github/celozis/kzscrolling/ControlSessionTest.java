@@ -24,6 +24,57 @@ public class ControlSessionTest {
         assertEquals(TOGGLE_LIKE, observe(1400, FEED, -15f, 0f));
     }
 
+    @Test public void aModestDownwardTiltCanLikeOnceWithoutADeepNod() {
+        calibrateInShorts(7f);
+        assertNull(observe(1100, FEED, -5f, 0f));  // 12° below calibrated neutral
+        assertEquals(TOGGLE_LIKE, observe(1175, FEED, -5f, 0f));
+        assertNull(observe(1250, FEED, -5f, 0f));
+        assertNull(observe(1325, FEED, -1f, 0f));  // not neutral enough to rearm
+        assertNull(observe(1400, FEED, -5f, 0f));
+        assertNull(observe(1475, FEED, 7f, 0f));
+        assertNull(observe(1550, FEED, -5f, 0f));
+        assertEquals(TOGGLE_LIKE, observe(1625, FEED, -5f, 0f));
+    }
+
+    @Test public void mildLikesIgnoreBriefDipsAndNeverCarryAcrossScreens() {
+        calibrateInShorts(7f);
+        assertNull(observe(1100, FEED, -3f, 0f)); // 10° is below the softer threshold
+        assertNull(observe(1175, FEED, -3f, 0f));
+        assertNull(observe(1250, FEED, -5f, 0f));
+        assertNull(observe(1325, FEED, 7f, 0f));
+        assertNull(observe(1400, FEED, -5f, 0f)); // isolated dip: no action
+        assertNull(observe(1475, COMMENTS, -5f, 0f));
+        assertNull(observe(1550, FEED, -5f, 0f));
+        assertNull(observe(1625, FEED, -5f, 0f));
+    }
+
+    @Test public void aDiagonalDipDoesNotPassForASoftLike() {
+        calibrateInShorts(7f);
+        assertNull(observe(1100, FEED, -5f, 10f));
+        assertNull(observe(1175, FEED, -5f, 10f));
+        assertNull(observe(1250, FEED, -5f, 0f));
+        assertEquals(TOGGLE_LIKE, observe(1325, FEED, -5f, 0f));
+    }
+
+    @Test public void softerVerticalThresholdFollowsTheLikeWhenRemapped() {
+        ControlSession mapped = new ControlSession(GestureMap.defaults().swap(NEXT_SHORT, GestureMap.Move.DOWN));
+        for (long t = 0; t <= 1000; t += 100) mapped.observe(t, FEED, new ControlSession.Pose(0f, 0f));
+        assertNull(mapped.observe(1100, FEED, new ControlSession.Pose(-12f, 0f)));
+        assertNull(mapped.observe(1175, FEED, new ControlSession.Pose(-12f, 0f)));
+        assertNull(mapped.observe(1250, FEED, new ControlSession.Pose(0f, 0f)));
+        assertNull(mapped.observe(1325, FEED, new ControlSession.Pose(12f, 0f)));
+        assertEquals(TOGGLE_LIKE, mapped.observe(1400, FEED, new ControlSession.Pose(12f, 0f)));
+    }
+
+    @Test public void softThresholdDoesNotMakeOtherCommandsMoreSensitive() {
+        calibrateInShorts(7f);
+        assertNull(observe(1100, FEED, 19f, 0f));
+        assertNull(observe(1175, FEED, 19f, 0f)); // 12° upward is still not next
+        assertNull(observe(1250, FEED, 7f, 12f));
+        assertNull(observe(1325, FEED, 7f, 12f)); // 12° sideways is still not comments
+        assertEquals(NEXT_SHORT, observe(1400, FEED, 26f, 0f));
+    }
+
     @Test
     public void turnsOpenAndCloseOnlyOnTheirRespectiveScreens() {
         calibrateInShorts(7f);
@@ -112,6 +163,72 @@ public class ControlSessionTest {
             assertNull(observe(time, FEED, 7f, 0f));
         }
         assertNull(observe(3000, FEED, 28f, 0f));
+    }
+
+    @Test
+    public void switchingFeedProfileCannotCarryAHeldGestureToTheNextApp() {
+        calibrateInShorts(7f);
+        session.changeSource();
+        assertNull(observe(1100, FEED, 28f, 0f));
+        assertNull(observe(1200, FEED, 7f, 0f));
+        assertEquals(NEXT_SHORT, observe(1300, FEED, 28f, 0f));
+    }
+
+    @Test public void newWindowInSameFeedAlsoRequiresNeutral() {
+        PresentationGate gate = new PresentationGate();
+        gate.update(new PresentationGate.Key(FEED, "com.google.android.youtube", 25), session);
+        calibrateInShorts(7f);
+        gate.update(new PresentationGate.Key(FEED, "com.google.android.youtube", 26), session);
+        assertNull(observe(1100, FEED, 28f, 0f));
+        assertNull(observe(1200, FEED, 7f, 0f));
+        assertEquals(NEXT_SHORT, observe(1300, FEED, 28f, 0f));
+    }
+
+    private ControlSession.Action eyes(long t, ControlSession.Screen screen, float left, float right) {
+        return session.observe(t, screen, new ControlSession.Pose(7f, 0, left, right));
+    }
+
+    @Test public void completedSingleEyeGesturesAreDistinctAndNeverRepeatOnHold() {
+        calibrateInShorts(7f);
+        assertNull(eyes(1100, FEED, .95f, .95f));
+        assertNull(eyes(1200, FEED, .08f, .95f));
+        assertNull(eyes(1370, FEED, .08f, .95f));
+        assertEquals(ControlSession.Action.OPEN_SHARE, eyes(1450, FEED, .95f, .95f));
+        assertNull(eyes(1530, FEED, .95f, .95f));
+        assertNull(eyes(1600, FEED, .95f, .08f));
+        assertNull(eyes(1790, FEED, .95f, .08f));
+        assertEquals(ControlSession.Action.REPOST, eyes(1860, FEED, .95f, .95f));
+    }
+
+    @Test public void bilateralBlinkAndFaceLossCannotTurnIntoReposts() {
+        calibrateInShorts(7f);
+        assertNull(eyes(1100, FEED, .95f, .95f));
+        assertNull(eyes(1200, FEED, .95f, .04f));
+        assertNull(eyes(1310, FEED, .03f, .04f));
+        assertNull(eyes(1450, FEED, .95f, .04f));
+        assertNull(eyes(1530, FEED, .95f, .93f));
+        assertNull(eyes(1600, FEED, .95f, .04f));
+        assertNull(session.observe(1750, FEED, null));
+        assertNull(eyes(1850, FEED, .95f, .04f));
+        assertNull(eyes(1950, FEED, .95f, .94f));
+    }
+
+    @Test public void unknownEyeReadingRejectsTheEntireCandidateWink() {
+        calibrateInShorts(7f);
+        assertNull(eyes(1100, FEED, .95f, .95f));
+        assertNull(eyes(1200, FEED, .95f, .09f));
+        assertNull(eyes(1300, FEED, Float.NaN, .08f));
+        assertNull(eyes(1430, FEED, .95f, .09f));
+        assertNull(eyes(1520, FEED, .95f, .95f));
+    }
+
+    @Test public void shareSheetOnlyAllowsTheCloseTurn() {
+        calibrateInShorts(7f);
+        ControlSession.Screen share = ControlSession.Screen.SHARE;
+        assertNull(observe(1100, share, 7f, 0));
+        assertNull(observe(1200, share, 28f, 0));
+        assertNull(observe(1300, share, 7f, 0));
+        assertEquals(CLOSE_COMMENTS, observe(1400, share, 7f, -22));
     }
 
     private ControlSession.Action observe(long time, ControlSession.Screen screen, float pitch, float yaw) {

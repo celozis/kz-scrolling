@@ -38,6 +38,18 @@
             android:text="@string/accessibility_settings" />
 
         <Button
+            android:id="@+id/gesture_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/gesture_settings" />
+
+        <Button
+            android:id="@+id/calibration"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/calibration" />
+
+        <Button
             android:id="@+id/start"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

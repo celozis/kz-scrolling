@@ -31,18 +31,18 @@ final class ButtonTemplateMatcher {
         this.context = context;
     }
 
-    Match find(Bitmap image, List<Rect> regions, int[] drawableIds, Match previous) {
+    Match find(Bitmap image, List<Rect> regions, int[] drawableIds, Match previous, boolean redInk) {
         Template[] masks = new Template[drawableIds.length];
         for (int i = 0; i < drawableIds.length; i++) {
             masks[i] = templates.computeIfAbsent(drawableIds[i], this::loadTemplate);
         }
         if (regions.size() == 1) {
-            return findInRegion(image, regions.get(0), masks, previous);
+            return findInRegion(image, regions.get(0), masks, previous, redInk);
         }
         Match best = null;
         float second = 0;
         for (Rect region : regions) {
-            Match match = findInRegion(image, region, masks, null);
+            Match match = findInRegion(image, region, masks, null, redInk);
             if (match == null) {
                 continue;
             }
@@ -56,7 +56,7 @@ final class ButtonTemplateMatcher {
         return best != null && best.confidence() - second >= MIN_SCORE_LEAD ? best : null;
     }
 
-    private Match findInRegion(Bitmap image, Rect bounds, Template[] masks, Match previous) {
+    private Match findInRegion(Bitmap image, Rect bounds, Template[] masks, Match previous, boolean redInk) {
         Rect crop = new Rect(bounds);
         if (!crop.intersect(0, 0, image.getWidth(), image.getHeight())) {
             return null;
@@ -69,7 +69,12 @@ final class ButtonTemplateMatcher {
         for (int i = 0; i < pixels.length; i++) {
             int pixel = pixels[i];
             int minimum = Math.min((pixel >> 16) & 255, Math.min((pixel >> 8) & 255, pixel & 255));
-            whiteness[i] = Math.max(0, minimum - 155) / 100f;
+            float light = Math.max(0, minimum - 155) / 100f;
+            // Some supported like controls use a red filled heart. Only their profile's
+            // verified like-button region opts in; other icons keep neutral-white matching.
+            int red = (pixel >> 16) & 255, green = (pixel >> 8) & 255, blue = pixel & 255;
+            float saturatedRed = redInk && red >= 170 ? Math.max(0, (red - Math.max(green, blue) - 60) / 120f) : 0f;
+            whiteness[i] = Math.max(light, Math.min(1f, saturatedRed));
         }
         if (previous != null && crop.height() <= 2 * crop.width()
                 && score(whiteness, crop, masks, previous.x(), previous.y(), previous.size()) >= MIN_CONTRAST) {
